@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D 粒子圣诞树</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=LXGW+WenKai:wght@700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #030206;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #landscape-wrap {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 1280px;
+      height: 720px;
+      transform-origin: center center;
+      overflow: hidden;
+      background: #030206;
+    }
+    #canvas-container {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #side-text-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 6;
+    }
+    .title-text {
+      position: absolute;
+      top: 8%;
+      left: 5%;
+      font-family: 'Alex Brush', 'Brush Script MT', cursive;
+      font-size: 46px;
+      color: #fff6ff;
+      letter-spacing: 1px;
+      pointer-events: none;
+      z-index: 10;
+      text-shadow:
+        0 0 8px rgba(255, 220, 255, 0.9),
+        0 0 18px rgba(215, 130, 255, 0.75),
+        0 0 34px rgba(155, 70, 255, 0.55);
+    }
+    .audio-btn {
+      position: absolute;
+      top: 28px;
+      right: 32px;
+      z-index: 20;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 220, 255, 0.35);
+      background: rgba(20, 10, 35, 0.65);
+      color: #fff6ff;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+    .audio-btn:hover {
+      background: rgba(65, 30, 110, 0.75);
+      transform: scale(1.04);
+    }
+    .hint {
+      position: absolute;
+      bottom: 14px;
+      right: 20px;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 12px;
+      color: rgba(235, 220, 255, 0.45);
+      pointer-events: none;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <div id="landscape-wrap">
+    <div class="title-text">Merry Christmas.</div>
+    <button id="audio-toggle" class="audio-btn" type="button">♪ 点击播放音乐</button>
+    <div id="canvas-container"></div>
+    <canvas id="side-text-canvas"></canvas>
+    <div class="hint">拖拽旋转 · 滚轮缩放 · 双击重置视角</div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.164.1/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.164.1/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const wrap = document.getElementById('landscape-wrap');
+    const container = document.getElementById('canvas-container');
+    const textCanvas = document.getElementById('side-text-canvas');
+    const tctx = textCanvas.getContext('2d');
+    const audioBtn = document.getElementById('audio-toggle');
+
+    const STAGE_W = 1280;
+    const STAGE_H = 720;
+
+    function lockAndFitLandscape() {
+      if (screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(() => {});
+      }
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (vh > vw) {
+        const scale = Math.min(vw / STAGE_H, vh / STAGE_W);
+        wrap.style.transform = `translate(-50%, -50%) rotate(-90deg) scale(${scale})`;
+      } else {
+        const scale = Math.max(vw / STAGE_W, vh / STAGE_H);
+        wrap.style.transform = `translate(-50%, -50%) rotate(0deg) scale(${scale})`;
+      }
+    }
+    lockAndFitLandscape();
+
+    // ==========================================
+    // 方法三：引用同目录下的外部音频文件
+    // 如果你的文件叫 bgm.m4a 或其他名字，改这里即可
+    // ==========================================
+    const AUDIO_SRC = './bgm.mp3';
+    const bgm = new Audio(AUDIO_SRC);
+    bgm.loop = true;
+    bgm.preload = 'auto';
+    bgm.volume = 0.65;
+
+    function updateAudioBtn() {
+      audioBtn.textContent = bgm.paused ? '♪ 点击播放音乐' : '♪ 音乐播放中';
+    }
+
+    bgm.addEventListener('error', () => {
+      const code = bgm.error ? bgm.error.code : 'unknown';
+      audioBtn.textContent = `♪ 未找到音频(${code})`;
+    });
+
+    async function tryPlayBgm() {
+      try {
+        await bgm.play();
+      } catch (_) {}
+      updateAudioBtn();
+    }
+
+    tryPlayBgm();
+
+    const unlockAudio = () => {
+      if (bgm.paused) {
+        tryPlayBgm();
+      }
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
+    };
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+
+    audioBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (bgm.paused) {
+        bgm.play().then(updateAudioBtn).catch(() => {});
+      } else {
+        bgm.pause();
+        updateAudioBtn();
+      }
+    });
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x030206);
+    scene.fog = new THREE.FogExp2(0x040208, 0.012);
+
+    const camera = new THREE.PerspectiveCamera(
+      45,
+      STAGE_W / STAGE_H,
+      0.1,
+      200
+    );
+    const defaultCamPos = new THREE.Vector3(0, 4.6, 15.6);
+    camera.position.copy(defaultCamPos);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance'
+    });
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    renderer.setSize(STAGE_W, STAGE_H);
+    renderer.setPixelRatio(pixelRatio);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 1.4, 0);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.075;
+    controls.rotateSpeed = 0.75;
+    controls.enablePan = false;
+    controls.minDistance = 6;
+    controls.maxDistance = 32;
+    controls.maxPolarAngle = Math.PI * 0.56;
+    controls.update();
+
+    wrap.addEventListener('dblclick', () => {
+      camera.position.copy(defaultCamPos);
+      controls.target.set(0, 1.4, 0);
+      controls.update();
+    });
+
+    function createGlowTexture(innerStop = 0.15, midStop = 0.45) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      const grad = ctx.createRadialGradient(64, 64, 1, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(innerStop, 'rgba(255, 255, 255, 0.92)');
+      grad.addColorStop(midStop, 'rgba(220, 180, 255, 0.35)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(canvas);
+    }
+
+    function createStarburstTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      const cx = 128;
+      const cy = 128;
+
+      const coreGrad = ctx.createRadialGradient(cx, cy, 1, cx, cy, 90);
+      coreGrad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      coreGrad.addColorStop(0.2, 'rgba(255, 240, 255, 0.9)');
+      coreGrad.addColorStop(0.55, 'rgba(195, 120, 255, 0.25)');
+      coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = coreGrad;
+      ctx.fillRect(0, 0, 256, 256);
+
+      const rays = [
+        { len: 120, width: 12, angle: 0, alpha: 0.95 },
+        { len: 120, width: 12, angle: Math.PI / 2, alpha: 0.95 },
+        { len: 72, width: 6, angle: Math.PI / 4, alpha: 0.65 },
+        { len: 72, width: 6, angle: -Math.PI / 4, alpha: 0.65 }
+      ];
+
+      rays.forEach(({ len, width, angle, alpha }) => {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angle);
+        const rayGrad = ctx.createLinearGradient(-len, 0, len, 0);
+        rayGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        rayGrad.addColorStop(0.5, `rgba(255, 250, 255, ${alpha})`);
+        rayGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = rayGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, len, width * 0.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+
+      return new THREE.CanvasTexture(canvas);
+    }
+
+    const particleTex = createGlowTexture(0.16, 0.48);
+    const bokehTex = createGlowTexture(0.05, 0.72);
+    const starTex = createStarburstTexture();
+
+    const rotatingGroup = new THREE.Group();
+    scene.add(rotatingGroup);
+
+    // 1. 3D 粒子圣诞树
+    const treeHeight = 7.0;
+    const treeBaseY = -1.2;
+    const treeMaxRadius = 2.75;
+    const treeCount = 8500;
+
+    const treePositions = new Float32Array(treeCount * 3);
+    const treeColors = new Float32Array(treeCount * 3);
+    const treeBasePositions = new Float32Array(treeCount * 3);
+    const treePhases = new Float32Array(treeCount);
+
+    const cGold = new THREE.Color(0xffdf85);
+    const cWarm = new THREE.Color(0xffb85c);
+    const cPink = new THREE.Color(0xf59eff);
+    const cViolet = new THREE.Color(0xb87aff);
+    const cWhite = new THREE.Color(0xffffff);
+
+    for (let i = 0; i < treeCount; i++) {
+      const t = Math.pow(Math.random(), 0.85);
+      const y = treeBaseY + t * treeHeight;
+
+      const tiers = 9;
+      const tierWave = 1.0 - 0.16 * Math.sin(((t * tiers) % 1) * Math.PI);
+      const coneRadius = (1.0 - t) * treeMaxRadius * tierWave;
+
+      let r, angle, col;
+      if (i % 7 === 0) {
+        angle = t * Math.PI * 2 * 7.5 + (Math.random() - 0.5) * 0.22;
+        r = coneRadius * (0.94 + (Math.random() - 0.5) * 0.12);
+        col = Math.random() < 0.55 ? cGold : cWhite;
+      } else {
+        angle = Math.random() * Math.PI * 2;
+        r = coneRadius * Math.pow(Math.random(), 0.42);
+        const roll = Math.random();
+        if (roll < 0.34) col = cGold;
+        else if (roll < 0.56) col = cPink;
+        else if (roll < 0.76) col = cViolet;
+        else if (roll < 0.88) col = cWarm;
+        else col = cWhite;
+      }
+
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+      const idx = i * 3;
+      treePositions[idx] = x;
+      treePositions[idx + 1] = y;
+      treePositions[idx + 2] = z;
+      treeBasePositions[idx] = x;
+      treeBasePositions[idx + 1] = y;
+      treeBasePositions[idx + 2] = z;
+      treeColors[idx] = col.r;
+      treeColors[idx + 1] = col.g;
+      treeColors[idx + 2] = col.b;
+      treePhases[i] = Math.random() * Math.PI * 2;
+    }
+
+    const treeGeometry = new THREE.BufferGeometry();
+    treeGeometry.setAttribute('position', new THREE.BufferAttribute(treePositions, 3));
+    treeGeometry.setAttribute('color', new THREE.BufferAttribute(treeColors, 3));
+
+    const treePoints = new THREE.Points(
+      treeGeometry,
+      new THREE.PointsMaterial({
+        size: 0.145,
+        map: particleTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    rotatingGroup.add(treePoints);
+
+    const topStarSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: starTex,
+        color: 0xfff4ff,
+        transparent: true,
+        opacity: 0.98,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    topStarSprite.position.set(0, treeBaseY + treeHeight + 0.25, 0);
+    topStarSprite.scale.set(2.2, 2.2, 1);
+    rotatingGroup.add(topStarSprite);
+
+    const baseGlowSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: particleTex,
+        color: 0xffcf70,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    baseGlowSprite.position.set(0, treeBaseY + 0.35, 0);
+    baseGlowSprite.scale.set(3.2, 2.1, 1);
+    rotatingGroup.add(baseGlowSprite);
+
+    // 2. 地面紫罗兰旋涡/同心光环粒子盘
+    const groundCount = 10500;
+    const groundPositions = new Float32Array(groundCount * 3);
+    const groundColors = new Float32Array(groundCount * 3);
+
+    const gDeepPurple = new THREE.Color(0x5a189a);
+    const gBrightViolet = new THREE.Color(0x9d4edd);
+    const gMagenta = new THREE.Color(0xd966ff);
+    const gSoftPink = new THREE.Color(0xf3b0ff);
+    const gStarWhite = new THREE.Color(0xffffff);
+
+    for (let i = 0; i < groundCount; i++) {
+      const u = Math.random();
+      const radius = 1.1 + Math.pow(u, 0.78) * 10.4;
+      const ringWave = 0.5 + 0.5 * Math.sin(radius * 2.6);
+      const spiralTwist = radius * 0.65;
+      const baseAngle = Math.random() * Math.PI * 2;
+      const angle = baseAngle + spiralTwist * 0.25;
+
+      const yOffset =
+        treeBaseY -
+        0.05 +
+        Math.sin(radius * 0.9 + angle * 2.0) * 0.07 * (radius / 11.5) +
+        (Math.random() - 0.5) * 0.05;
+
+      const idx = i * 3;
+      groundPositions[idx] = Math.cos(angle) * radius;
+      groundPositions[idx + 1] = yOffset;
+      groundPositions[idx + 2] = Math.sin(angle) * radius;
+
+      const cRoll = Math.random();
+      let col;
+      if (cRoll < 0.08) col = gStarWhite;
+      else if (cRoll < 0.28) col = gSoftPink;
+      else if (cRoll < 0.56) col = gMagenta;
+      else if (cRoll < 0.82) col = gBrightViolet;
+      else col = gDeepPurple;
+
+      const tempColor = col.clone();
+      const brightness = 0.65 + 0.35 * ringWave * (1.0 - radius * 0.04);
+      tempColor.multiplyScalar(Math.max(0.35, brightness));
+
+      groundColors[idx] = tempColor.r;
+      groundColors[idx + 1] = tempColor.g;
+      groundColors[idx + 2] = tempColor.b;
+    }
+
+    const groundGeometry = new THREE.BufferGeometry();
+    groundGeometry.setAttribute('position', new THREE.BufferAttribute(groundPositions, 3));
+    groundGeometry.setAttribute('color', new THREE.BufferAttribute(groundColors, 3));
+
+    const groundPoints = new THREE.Points(
+      groundGeometry,
+      new THREE.PointsMaterial({
+        size: 0.125,
+        map: particleTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    rotatingGroup.add(groundPoints);
+
+    // 3. 背景星尘与柔和散景光斑
+    const starCount = 2000;
+    const starPositions = new Float32Array(starCount * 3);
+    const starColors = new Float32Array(starCount * 3);
+    const starSpeeds = new Float32Array(starCount);
+
+    for (let i = 0; i < starCount; i++) {
+      const idx = i * 3;
+      starPositions[idx] = (Math.random() - 0.5) * 42;
+      starPositions[idx + 1] = (Math.random() - 0.2) * 26;
+      starPositions[idx + 2] = (Math.random() - 0.5) * 36 - 4;
+
+      const tint = Math.random();
+      const col =
+        tint < 0.65
+          ? new THREE.Color(0xffffff)
+          : tint < 0.85
+          ? new THREE.Color(0xf2c2ff)
+          : new THREE.Color(0xffe599);
+
+      starColors[idx] = col.r;
+      starColors[idx + 1] = col.g;
+      starColors[idx + 2] = col.b;
+      starSpeeds[i] = 0.25 + Math.random() * 0.55;
+    }
+
+    const starGeometry = new THREE.BufferGeometry();
+    starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    starGeometry.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
+
+    const starField = new THREE.Points(
+      starGeometry,
+      new THREE.PointsMaterial({
+        size: 0.11,
+        map: particleTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    scene.add(starField);
+
+    const bokehCount = 120;
+    const bokehPositions = new Float32Array(bokehCount * 3);
+    const bokehColors = new Float32Array(bokehCount * 3);
+
+    for (let i = 0; i < bokehCount; i++) {
+      const idx = i * 3;
+      bokehPositions[idx] = (Math.random() - 0.5) * 28;
+      bokehPositions[idx + 1] = -1.5 + Math.random() * 14;
+      bokehPositions[idx + 2] = (Math.random() - 0.5) * 22;
+
+      const bCol = Math.random() < 0.5 ? new THREE.Color(0xd896ff) : new THREE.Color(0xffe8a3);
+      bokehColors[idx] = bCol.r;
+      bokehColors[idx + 1] = bCol.g;
+      bokehColors[idx + 2] = bCol.b;
+    }
+
+    const bokehGeometry = new THREE.BufferGeometry();
+    bokehGeometry.setAttribute('position', new THREE.BufferAttribute(bokehPositions, 3));
+    bokehGeometry.setAttribute('color', new THREE.BufferAttribute(bokehColors, 3));
+
+    const bokehField = new THREE.Points(
+      bokehGeometry,
+      new THREE.PointsMaterial({
+        size: 0.42,
+        map: bokehTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    );
+    scene.add(bokehField);
+
+    // ==========================================
+    // 4. 左右两边逐字缓慢凝聚粒子（完整字形采样）
+    // ==========================================
+    textCanvas.width = STAGE_W * pixelRatio;
+    textCanvas.height = STAGE_H * pixelRatio;
+    tctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+
+    const FONT_NAME = '"LXGW WenKai", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+    const charSequence = [
+      { char: '小', side: 'left', idxInSide: 0, totalInSide: 3 },
+      { char: '家', side: 'left', idxInSide: 1, totalInSide: 3 },
+      { char: '伙', side: 'left', idxInSide: 2, totalInSide: 3 },
+      { char: '圣', side: 'right', idxInSide: 0, totalInSide: 5 },
+      { char: '诞', side: 'right', idxInSide: 1, totalInSide: 5 },
+      { char: '快', side: 'right', idxInSide: 2, totalInSide: 5 },
+      { char: '乐', side: 'right', idxInSide: 3, totalInSide: 5 },
+      { char: '！', side: 'right', idxInSide: 4, totalInSide: 5 }
+    ];
+
+    const CHAR_PARTICLES = 680;
+    let charGroups = [];
+
+    function sampleCharToGroups(ch, cx, cy, maxH) {
+      const w = 280;
+      const h = 280;
+      const off = document.createElement('canvas');
+      off.width = w;
+      off.height = h;
+      const g = off.getContext('2d');
+      g.clearRect(0, 0, w, h);
+      g.fillStyle = '#ffffff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.font = `700 185px ${FONT_NAME}`;
+      g.fillText(ch, w / 2, h / 2);
+
+      const data = g.getImageData(0, 0, w, h).data;
+      let minX = w, maxX = 0, minY = h, maxY = 0;
+      const pts = [];
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (data[(y * w + x) * 4 + 3] > 65) {
+            pts.push({ x, y });
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (!pts.length) pts.push({ x: w / 2, y: h / 2 });
+
+      const bw = Math.max(24, maxX - minX);
+      const bh = Math.max(24, maxY - minY);
+      const targetH = maxH;
+      const targetW = targetH * (bw / bh);
+
+      const groups = [
+        { style: 'rgba(255, 248, 255, 0.94)', list: [] },
+        { style: 'rgba(230, 194, 255, 0.9)', list: [] },
+        { style: 'rgba(255, 230, 164, 0.9)', list: [] }
+      ];
+
+      for (let i = 0; i < CHAR_PARTICLES; i++) {
+        const p = pts[Math.floor((i / CHAR_PARTICLES) * pts.length)];
+        const nx = (p.x - minX) / bw - 0.5;
+        const ny = (p.y - minY) / bh - 0.5;
+        const tx = cx + nx * targetW + (Math.random() - 0.5) * 1.1;
+        const ty = cy + ny * targetH + (Math.random() - 0.5) * 1.1;
+        const ang = Math.random() * Math.PI * 2;
+        const dist = 32 + Math.random() * 86;
+        groups[i % groups.length].list.push({
+          sx: tx + Math.cos(ang) * dist,
+          sy: ty + Math.sin(ang) * dist,
+          tx,
+          ty,
+          r: 1.45 + Math.random() * 0.55,
+          phase: Math.random() * Math.PI * 2,
+          lag: ((i % 61) / 61) * 0.35
+        });
+      }
+      return groups;
+    }
+
+    function rebuildSideTexts() {
+      const cy = STAGE_H * 0.48;
+      const leftCenterX = 215;
+      const leftStep = 90;
+      const rightCenterX = 1065;
+      const rightStep = 64;
+
+      charGroups = charSequence.map((item) => {
+        const isLeft = item.side === 'left';
+        const step = isLeft ? leftStep : rightStep;
+        const base = isLeft ? leftCenterX : rightCenterX;
+        const cx = base + (item.idxInSide - (item.totalInSide - 1) / 2) * step;
+        return {
+          ...item,
+          groups: sampleCharToGroups(item.char, cx, cy, isLeft ? 84 : 64)
+        };
+      });
+    }
+    rebuildSideTexts();
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(rebuildSideTexts);
+    }
+
+    const START_DELAY = 0.8;
+    const STEP_INTERVAL = 2.2;
+    const CONVERGE_SEC = 2.8;
+
+    function easeInOut(t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    function drawSideTextParticles(elapsed) {
+      tctx.clearRect(0, 0, STAGE_W, STAGE_H);
+      for (let c = 0; c < charGroups.length; c++) {
+        const cg = charGroups[c];
+        const charStart = START_DELAY + c * STEP_INTERVAL;
+        if (elapsed < charStart - 0.1) continue;
+
+        for (let g = 0; g < cg.groups.length; g++) {
+          const grp = cg.groups[g];
+          const path = new Path2D();
+          let active = false;
+
+          for (let i = 0; i < grp.list.length; i++) {
+            const pt = grp.list[i];
+            const localT = elapsed - charStart - pt.lag;
+            const p = Math.max(0, Math.min(1, localT / CONVERGE_SEC));
+            const e = easeInOut(p);
+
+            const drift = (1 - e) * 14;
+            const dx = Math.cos(elapsed * 1.3 + pt.phase) * drift;
+            const dy = Math.sin(elapsed * 1.5 + pt.phase) * drift;
+            const breath = p >= 1 ? Math.sin(elapsed * 2.1 + pt.phase) * 0.25 : 0;
+
+            const x = pt.sx + (pt.tx - pt.sx) * e + dx;
+            const y = pt.sy + (pt.ty - pt.sy) * e + dy + breath;
+            const rad = pt.r * (0.78 + 0.22 * e);
+
+            path.moveTo(x + rad, y);
+            path.arc(x, y, rad, 0, Math.PI * 2);
+            active = true;
+          }
+
+          if (active) {
+            tctx.save();
+            tctx.globalAlpha = Math.min(1, 0.3 + Math.max(0, elapsed - charStart) / CONVERGE_SEC);
+            tctx.fillStyle = grp.style;
+            tctx.fill(path);
+            tctx.restore();
+          }
+        }
+      }
+    }
+
+    // ==========================================
+    // 5. 动画循环
+    // ==========================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const elapsed = clock.getElapsedTime();
+
+      rotatingGroup.rotation.y = elapsed * 0.28;
+
+      const pulse = 1.0 + Math.sin(elapsed * 3.2) * 0.14;
+      topStarSprite.scale.set(2.2 * pulse, 2.2 * pulse, 1);
+      topStarSprite.material.rotation = Math.sin(elapsed * 0.8) * 0.15;
+
+      const tPos = treeGeometry.attributes.position.array;
+      for (let i = 0; i < treeCount; i++) {
+        const idx = i * 3;
+        const jitter = Math.sin(elapsed * 2.4 + treePhases[i]) * 0.018;
+        tPos[idx + 1] = treeBasePositions[idx + 1] + jitter;
+      }
+      treeGeometry.attributes.position.needsUpdate = true;
+
+      const sPos = starGeometry.attributes.position.array;
+      for (let i = 0; i < starCount; i++) {
+        const idx = i * 3 + 1;
+        sPos[idx] -= starSpeeds[i] * 0.012;
+        if (sPos[idx] < -3.0) {
+          sPos[idx] = 20.0;
+        }
+      }
+      starGeometry.attributes.position.needsUpdate = true;
+
+      drawSideTextParticles(elapsed);
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    animate();
+
+    window.addEventListener('resize', lockAndFitLandscape);
+    window.addEventListener('orientationchange', () => {
+      setTimeout(lockAndFitLandscape, 100);
+    });
+  </script>
+</body>
+</html>
